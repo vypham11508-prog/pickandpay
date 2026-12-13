@@ -1,6 +1,14 @@
-// ===== PICK&PAY – DỮ LIỆU SẢN PHẨM =====
+// ===== PICK&PAY – ĐỒ DÙNG HỌC TẬP =====
 function formatPrice(n) { return Number(n).toLocaleString('vi-VN') + '₫'; }
-function goToDetail(id) { localStorage.setItem('currentProduct', id); window.location.href = 'product-detail.html'; }
+function goToDetail(id) {
+  // Lưu lịch sử xem
+  const hist = JSON.parse(localStorage.getItem('view_history') || '[]');
+  if (!hist.includes(id)) { hist.unshift(id); if (hist.length > 20) hist.pop(); }
+  else { hist.splice(hist.indexOf(id), 1); hist.unshift(id); }
+  localStorage.setItem('view_history', JSON.stringify(hist));
+  localStorage.setItem('currentProduct', id);
+  window.location.href = 'product-detail.html';
+}
 function renderProductCard(p) {
   const discPct = p.oldPrice ? Math.round((1-p.price/p.oldPrice)*100) : 0;
   return `<div class="product-card" onclick="goToDetail(${p.id})" style="position:relative;">
@@ -11,282 +19,294 @@ function renderProductCard(p) {
       <div class="stars">${'⭐'.repeat(Math.floor(p.rating))} (${p.reviews})</div>
       <div class="price-row">
         <span class="price">${formatPrice(p.price)}</span>
-        ${p.oldPrice ? `<span class="price-old">${formatPrice(p.oldPrice)}</span>` : ''}
+        ${p.oldPrice?`<span class="price-old">${formatPrice(p.oldPrice)}</span>`:''}
       </div>
       <button class="btn-add-cart" onclick="event.stopPropagation();addToCart(${p.id})">+ Giỏ hàng</button>
     </div>
   </div>`;
 }
-function getCart() { return JSON.parse(localStorage.getItem('cart') || '[]'); }
-function saveCart(c) { localStorage.setItem('cart', JSON.stringify(c)); updateCartBadge(); }
+function getCart() { return JSON.parse(localStorage.getItem('cart')||'[]'); }
+function saveCart(c) { localStorage.setItem('cart',JSON.stringify(c)); updateCartBadge(); }
 function updateCartBadge() {
-  const t = getCart().reduce((s,i) => s+i.qty, 0);
-  document.querySelectorAll('.cart-badge').forEach(el => { el.textContent = t; el.style.display = t>0?'inline':'none'; });
+  const t=getCart().reduce((s,i)=>s+i.qty,0);
+  document.querySelectorAll('.cart-badge').forEach(el=>{el.textContent=t;el.style.display=t>0?'inline':'none';});
 }
-function addToCart(id, qty=1, color='', size='') {
-  const p = PRODUCTS.find(x => x.id===id); if(!p) return;
-  const key=`${id}-${color}-${size}`, cart=getCart(), ex=cart.find(i=>i.key===key);
+function addToCart(id,qty=1,color='',size='') {
+  const p=PRODUCTS.find(x=>x.id===id); if(!p) return;
+  const key=`${id}-${color}-${size}`,cart=getCart(),ex=cart.find(i=>i.key===key);
   if(ex) ex.qty+=qty; else cart.push({key,id,name:p.name,price:p.price,emoji:p.emoji,color,size,qty});
   saveCart(cart); showToast('Đã thêm vào giỏ hàng! 🛒');
 }
 function showToast(msg) {
   let t=document.getElementById('toast');
   if(!t){t=document.createElement('div');t.id='toast';t.style.cssText='position:fixed;bottom:80px;left:50%;transform:translateX(-50%);background:#2C2C2C;color:white;padding:12px 24px;border-radius:25px;font-size:0.9rem;z-index:9999;font-family:Open Sans,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,0.2);';document.body.appendChild(t);}
-  t.textContent=msg; t.style.display='block'; clearTimeout(t._t); t._t=setTimeout(()=>t.style.display='none',2500);
+  t.textContent=msg;t.style.display='block';clearTimeout(t._t);t._t=setTimeout(()=>t.style.display='none',2500);
 }
 
-// ===== SẢN PHẨM CÓ GIÁ & NGƯỜI BÁN THỰC TẾ =====
-// Mỗi sản phẩm gắn đúng nhãn hiệu và giá thị trường VN 2026.
-// variants: mảng {label, priceDelta} – giá thay đổi theo lựa chọn màu/dung lượng/size
+// ===== GỢI Ý SẢN PHẨM =====
+function getViewHistory() { return JSON.parse(localStorage.getItem('view_history')||'[]'); }
+function getCartProductIds() { return getCart().map(i=>i.id); }
+
+// Lấy sản phẩm gợi ý dựa trên lịch sử xem + giỏ hàng
+function getRecommendations(limit=8) {
+  const hist = getViewHistory();
+  const cartIds = getCartProductIds();
+  const combined = [...new Set([...cartIds, ...hist])];
+  if (!combined.length) {
+    // Chưa có lịch sử → trả về sản phẩm bán chạy
+    return [...PRODUCTS].sort((a,b)=>b.sold-a.sold).slice(0,limit);
+  }
+  // Lấy danh mục của sản phẩm đã xem/giỏ
+  const cats = [...new Set(combined.map(id=>{
+    const p=PRODUCTS.find(x=>x.id===id); return p?p.category:null;
+  }).filter(Boolean))];
+  // Lấy từ khóa tên
+  const keywords = combined.flatMap(id=>{
+    const p=PRODUCTS.find(x=>x.id===id); if(!p) return [];
+    return p.name.toLowerCase().split(/\s+/).filter(w=>w.length>2);
+  });
+  // Score từng sản phẩm
+  const scored = PRODUCTS
+    .filter(p=>!combined.includes(p.id)) // loại đã xem
+    .map(p=>{
+      let score=0;
+      if(cats.includes(p.category)) score+=3;
+      keywords.forEach(kw=>{ if(p.name.toLowerCase().includes(kw)) score+=1; });
+      score += p.rating * 0.5;
+      score += Math.log(p.sold+1) * 0.3;
+      return {p,score};
+    });
+  scored.sort((a,b)=>b.score-a.score);
+  return scored.slice(0,limit).map(x=>x.p);
+}
+
+// ===== DANH MỤC =====
+// but: vở/giấy, bút/mực, sách/từ điển, dụng cụ toán, nghệthuật, balo/túi, thiết bị điện tử học tập, văn phòng phẩm
+const CATS = {
+  vopham:   { label:'📒 Vở & Giấy',         color:'linear-gradient(135deg,#FFD54F,#FFB366)' },
+  butmuc:   { label:'✏️ Bút & Mực',          color:'linear-gradient(135deg,#42A5F5,#1E88E5)' },
+  sachdich: { label:'📚 Sách & Từ điển',     color:'linear-gradient(135deg,#EC407A,#D81B60)' },
+  dungcutoan:{ label:'📐 Dụng cụ Toán',      color:'linear-gradient(135deg,#66BB6A,#43A047)' },
+  nghethuat:{ label:'🎨 Nghệ thuật & Thủ công',color:'linear-gradient(135deg,#A3B454,#7B9E28)' },
+  balotui:  { label:'🎒 Balo & Túi học',     color:'linear-gradient(135deg,#FF7043,#E64A19)' },
+  dientuhoc:{ label:'💻 Thiết bị học tập',   color:'linear-gradient(135deg,#AB47BC,#8E24AA)' },
+  vanphong: { label:'📎 Văn phòng phẩm',     color:'linear-gradient(135deg,#26C6DA,#00ACC1)' },
+};
+
+// ===== CATALOG SẢN PHẨM (60 sản phẩm gốc, nhân bản để đủ số lượng) =====
 const PRODUCT_CATALOG = [
-  // ==================== THỜI TRANG ====================
-  { id:1,  cat:'thoitrang', name:'Áo Thun Nam Uniqlo UT Basic',       e:'👕', basePrice:299000,  seller:'Uniqlo Vietnam',    rating:4.8, reviews:1240, sold:8500,
-    variants:[{label:'S',pd:0},{label:'M',pd:0},{label:'L',pd:0},{label:'XL',pd:20000},{label:'XXL',pd:20000}] },
-  { id:2,  cat:'thoitrang', name:'Quần Jeans Nam Levi\'s 511 Slim',    e:'👖', basePrice:890000,  seller:'Levi\'s Vietnam',   rating:4.7, reviews:680,  sold:3200,
-    variants:[{label:'29',pd:0},{label:'30',pd:0},{label:'31',pd:0},{label:'32',pd:0},{label:'33',pd:0},{label:'34',pd:0}] },
-  { id:3,  cat:'thoitrang', name:'Áo Khoác Denim Nam Zara',            e:'🧥', basePrice:699000,  seller:'Zara Vietnam',      rating:4.6, reviews:430,  sold:1800,
-    variants:[{label:'S',pd:0},{label:'M',pd:0},{label:'L',pd:0},{label:'XL',pd:0}] },
-  { id:4,  cat:'thoitrang', name:'Váy Hoa Midi Nữ Zara',               e:'👗', basePrice:549000,  seller:'Zara Vietnam',      rating:4.7, reviews:520,  sold:2200,
-    variants:[{label:'XS',pd:-50000},{label:'S',pd:0},{label:'M',pd:0},{label:'L',pd:0}] },
-  { id:5,  cat:'thoitrang', name:'Áo Polo Nam Lacoste Slim Fit',       e:'👔', basePrice:1290000, seller:'Lacoste Vietnam',   rating:4.9, reviews:890,  sold:4100,
-    variants:[{label:'S',pd:0},{label:'M',pd:0},{label:'L',pd:0},{label:'XL',pd:50000}] },
-  { id:6,  cat:'thoitrang', name:'Áo Hoodie Nỉ Uniqlo',                e:'👕', basePrice:499000,  seller:'Uniqlo Vietnam',    rating:4.8, reviews:1100, sold:6300,
-    variants:[{label:'S',pd:0},{label:'M',pd:0},{label:'L',pd:0},{label:'XL',pd:30000},{label:'XXL',pd:30000}] },
-  { id:7,  cat:'thoitrang', name:'Quần Tây Nam Owen Classic',          e:'👖', basePrice:450000,  seller:'Owen',              rating:4.6, reviews:380,  sold:1500,
-    variants:[{label:'28',pd:0},{label:'29',pd:0},{label:'30',pd:0},{label:'31',pd:0},{label:'32',pd:0}] },
-  { id:8,  cat:'thoitrang', name:'Đầm Wrap Nữ H&M',                   e:'👗', basePrice:399000,  seller:'H&M Vietnam',       rating:4.5, reviews:290,  sold:1100,
-    variants:[{label:'XS',pd:0},{label:'S',pd:0},{label:'M',pd:0},{label:'L',pd:0}] },
-  { id:9,  cat:'thoitrang', name:'Áo Sơ Mi Công Sở Canifa',            e:'👔', basePrice:350000,  seller:'Canifa',            rating:4.6, reviews:540,  sold:2800,
-    variants:[{label:'S',pd:0},{label:'M',pd:0},{label:'L',pd:0},{label:'XL',pd:0}] },
-  { id:10, cat:'thoitrang', name:'Áo Thun Nữ Oversize Coolmate',       e:'👕', basePrice:199000,  seller:'Coolmate',          rating:4.7, reviews:2100, sold:12000,
-    variants:[{label:'S',pd:0},{label:'M',pd:0},{label:'L',pd:0},{label:'XL',pd:10000}] },
-  { id:11, cat:'thoitrang', name:'Quần Short Nam Kaki Routine',        e:'🩲', basePrice:299000,  seller:'Routine',           rating:4.5, reviews:310,  sold:1400,
-    variants:[{label:'28',pd:0},{label:'30',pd:0},{label:'32',pd:0},{label:'34',pd:0}] },
-  { id:12, cat:'thoitrang', name:'Áo Len Cổ Lọ Uniqlo Merino',        e:'🧶', basePrice:599000,  seller:'Uniqlo Vietnam',    rating:4.8, reviews:720,  sold:3100,
-    variants:[{label:'S',pd:0},{label:'M',pd:0},{label:'L',pd:0}] },
-  { id:13, cat:'thoitrang', name:'Chân Váy Xếp Ly Midi JUNO',         e:'👗', basePrice:320000,  seller:'JUNO',              rating:4.6, reviews:480,  sold:2100,
-    variants:[{label:'S',pd:0},{label:'M',pd:0},{label:'L',pd:0},{label:'XL',pd:0}] },
-  { id:14, cat:'thoitrang', name:'Áo Khoác Gió Nike Windrunner',      e:'🧥', basePrice:1290000, seller:'Nike Vietnam',      rating:4.8, reviews:560,  sold:2400,
-    variants:[{label:'S',pd:0},{label:'M',pd:0},{label:'L',pd:0},{label:'XL',pd:100000}] },
-  { id:15, cat:'thoitrang', name:'Áo Crop Top Nữ H&M',                e:'👕', basePrice:199000,  seller:'H&M Vietnam',       rating:4.4, reviews:340,  sold:1600,
-    variants:[{label:'XS',pd:0},{label:'S',pd:0},{label:'M',pd:0},{label:'L',pd:0}] },
-  { id:16, cat:'thoitrang', name:'Quần Jeans Nữ Ống Đứng Levi\'s',    e:'👖', basePrice:790000,  seller:'Levi\'s Vietnam',   rating:4.7, reviews:590,  sold:2700,
-    variants:[{label:'25',pd:0},{label:'26',pd:0},{label:'27',pd:0},{label:'28',pd:0},{label:'29',pd:0}] },
-  { id:17, cat:'thoitrang', name:'Bộ Pyjama Dài Tay Cotton Canifa',    e:'👕', basePrice:350000,  seller:'Canifa',            rating:4.6, reviews:420,  sold:1900,
-    variants:[{label:'S',pd:0},{label:'M',pd:0},{label:'L',pd:0}] },
-  { id:18, cat:'thoitrang', name:'Áo Ba Lỗ Thể Thao Adidas',          e:'👕', basePrice:450000,  seller:'Adidas Vietnam',    rating:4.7, reviews:280,  sold:1200,
-    variants:[{label:'S',pd:0},{label:'M',pd:0},{label:'L',pd:0},{label:'XL',pd:0}] },
-  { id:19, cat:'thoitrang', name:'Váy Liền Thân Công Sở Nem Fashion',  e:'👗', basePrice:520000,  seller:'Nem Fashion',       rating:4.5, reviews:310,  sold:1400,
-    variants:[{label:'S',pd:0},{label:'M',pd:0},{label:'L',pd:0}] },
-  { id:20, cat:'thoitrang', name:'Áo Thun Polo Nam Fred Perry',        e:'👔', basePrice:850000,  seller:'Fred Perry VN',     rating:4.8, reviews:260,  sold:980,
-    variants:[{label:'S',pd:0},{label:'M',pd:0},{label:'L',pd:0},{label:'XL',pd:50000}] },
+  // ── VỞ & GIẤY ──
+  { id:1,  cat:'vopham',    name:'Vở ô ly 96 trang Hồng Hà',              e:'📒', basePrice:12000,  seller:'Hồng Hà',      rating:4.8, reviews:3200, sold:45000,
+    variants:[{label:'1 cuốn',pd:0},{label:'5 cuốn',pd:48000},{label:'10 cuốn',pd:88000}] },
+  { id:2,  cat:'vopham',    name:'Vở kẻ ngang 200 trang Thiên Long',       e:'📔', basePrice:22000,  seller:'Thiên Long',   rating:4.7, reviews:2100, sold:28000,
+    variants:[{label:'1 cuốn',pd:0},{label:'5 cuốn',pd:85000},{label:'Combo 10',pd:160000}] },
+  { id:3,  cat:'vopham',    name:'Vở học sinh 48 trang loại dày',           e:'📓', basePrice:8000,   seller:'Campus',       rating:4.6, reviews:1800, sold:32000,
+    variants:[{label:'1 cuốn',pd:0},{label:'5 cuốn',pd:30000},{label:'10 cuốn',pd:55000}] },
+  { id:4,  cat:'vopham',    name:'Giấy A4 Double A 80gsm 500 tờ',          e:'📄', basePrice:85000,  seller:'Double A VN',  rating:4.9, reviews:1500, sold:18000,
+    variants:[{label:'1 ream 500 tờ',pd:0},{label:'5 ream',pd:380000},{label:'10 ream',pd:720000}] },
+  { id:5,  cat:'vopham',    name:'Sổ tay bìa cứng A5 dotted – Mabbels',    e:'📓', basePrice:65000,  seller:'Mabbels',      rating:4.8, reviews:980,  sold:8500,
+    variants:[{label:'Đen',pd:0},{label:'Nâu da',pd:10000},{label:'Xanh navy',pd:0},{label:'Hồng',pd:0}] },
+  { id:6,  cat:'vopham',    name:'Giấy màu thủ công 100 tờ 10 màu',        e:'🗒️', basePrice:18000,  seller:'Colokit',      rating:4.6, reviews:720,  sold:12000,
+    variants:[{label:'100 tờ',pd:0},{label:'200 tờ',pd:30000}] },
+  { id:7,  cat:'vopham',    name:'Vở nhạc 24 trang Hồng Hà',               e:'🎵', basePrice:9000,   seller:'Hồng Hà',      rating:4.7, reviews:540,  sold:9800,
+    variants:[{label:'1 cuốn',pd:0},{label:'5 cuốn',pd:35000}] },
+  { id:8,  cat:'vopham',    name:'Sổ bìa còng A4 80 tờ có phân trang',     e:'📋', basePrice:45000,  seller:'Thiên Long',   rating:4.6, reviews:430,  sold:5600,
+    variants:[{label:'Trắng',pd:0},{label:'Xanh',pd:0},{label:'Đỏ',pd:0}] },
+  { id:9,  cat:'vopham',    name:'Tập vẽ A3 25 tờ 120gsm',                 e:'🖼️', basePrice:35000,  seller:'Mầm Non Art',  rating:4.7, reviews:380,  sold:4200,
+    variants:[{label:'25 tờ',pd:0},{label:'50 tờ',pd:60000}] },
+  { id:10, cat:'vopham',    name:'Giấy note dán 3M Post-it 76×76mm',       e:'📝', basePrice:38000,  seller:'3M Vietnam',   rating:4.9, reviews:2800, sold:22000,
+    variants:[{label:'Vàng 100 tờ',pd:0},{label:'Pastel 4 màu 100 tờ',pd:10000},{label:'Neon 4 màu',pd:15000}] },
 
-  // ==================== ĐIỆN TỬ ====================
-  { id:201, cat:'dientuchomay', name:'Samsung Galaxy S24 Ultra',         e:'📱', basePrice:29990000, seller:'Samsung Official',  rating:4.9, reviews:2100, sold:5800,
-    variants:[{label:'256GB',pd:0},{label:'512GB',pd:3000000},{label:'1TB',pd:6000000}] },
-  { id:202, cat:'dientuchomay', name:'iPhone 15 Pro Max 256GB',          e:'📱', basePrice:33990000, seller:'Apple Vietnam',     rating:4.9, reviews:3200, sold:8100,
-    variants:[{label:'256GB',pd:0},{label:'512GB',pd:4000000},{label:'1TB',pd:8000000}] },
-  { id:203, cat:'dientuchomay', name:'Xiaomi 14 Ultra',                  e:'📱', basePrice:22990000, seller:'Xiaomi Vietnam',    rating:4.8, reviews:890,  sold:2100,
-    variants:[{label:'256GB',pd:0},{label:'512GB',pd:2000000}] },
-  { id:204, cat:'dientuchomay', name:'Samsung Galaxy A55 5G 128GB',      e:'📱', basePrice:8990000,  seller:'Samsung Official',  rating:4.7, reviews:1540, sold:7200,
-    variants:[{label:'128GB',pd:0},{label:'256GB',pd:1000000}] },
-  { id:205, cat:'dientuchomay', name:'OPPO Reno 11 5G',                  e:'📱', basePrice:9490000,  seller:'OPPO Vietnam',      rating:4.6, reviews:620,  sold:2800,
-    variants:[{label:'128GB',pd:0},{label:'256GB',pd:1000000}] },
-  { id:206, cat:'dientuchomay', name:'Xiaomi Redmi Note 13 Pro',         e:'📱', basePrice:6490000,  seller:'Xiaomi Vietnam',    rating:4.7, reviews:1200, sold:5400,
-    variants:[{label:'128GB',pd:0},{label:'256GB',pd:500000}] },
-  { id:207, cat:'dientuchomay', name:'Laptop Dell XPS 15 i7',            e:'💻', basePrice:35990000, seller:'Dell Vietnam',      rating:4.9, reviews:420,  sold:980,
-    variants:[{label:'16GB RAM/512GB',pd:0},{label:'32GB RAM/1TB',pd:8000000}] },
-  { id:208, cat:'dientuchomay', name:'MacBook Air M3 256GB',             e:'💻', basePrice:29990000, seller:'Apple Vietnam',     rating:4.9, reviews:860,  sold:2300,
-    variants:[{label:'256GB 8GB RAM',pd:0},{label:'512GB 16GB RAM',pd:5000000}] },
-  { id:209, cat:'dientuchomay', name:'Laptop Lenovo ThinkPad X1 Carbon', e:'💻', basePrice:28500000, seller:'Lenovo Vietnam',    rating:4.8, reviews:310,  sold:720,
-    variants:[{label:'16GB/512GB',pd:0},{label:'32GB/1TB',pd:6000000}] },
-  { id:210, cat:'dientuchomay', name:'Laptop Asus Zenbook 14 OLED',      e:'💻', basePrice:22990000, seller:'Asus Vietnam',      rating:4.8, reviews:540,  sold:1400,
-    variants:[{label:'16GB/512GB',pd:0},{label:'32GB/1TB',pd:4000000}] },
-  { id:211, cat:'dientuchomay', name:'Laptop Acer Aspire 5 i5',          e:'💻', basePrice:13990000, seller:'Acer Vietnam',      rating:4.6, reviews:870,  sold:3200,
-    variants:[{label:'8GB/256GB',pd:0},{label:'16GB/512GB',pd:2000000}] },
-  { id:212, cat:'dientuchomay', name:'Tai Nghe Sony WH-1000XM5',         e:'🎧', basePrice:7490000,  seller:'Sony Vietnam',      rating:4.9, reviews:1800, sold:6100,
-    variants:[{label:'Đen',pd:0},{label:'Bạc',pd:0},{label:'Trắng',pd:0}] },
-  { id:213, cat:'dientuchomay', name:'AirPods Pro 2 (USB-C)',            e:'🎧', basePrice:6490000,  seller:'Apple Vietnam',     rating:4.8, reviews:2400, sold:9200,
-    variants:[{label:'Trắng',pd:0}] },
-  { id:214, cat:'dientuchomay', name:'Tai Nghe JBL Live 660NC',          e:'🎧', basePrice:1990000,  seller:'JBL Vietnam',       rating:4.7, reviews:690,  sold:3100,
-    variants:[{label:'Đen',pd:0},{label:'Trắng',pd:0},{label:'Xanh',pd:0}] },
-  { id:215, cat:'dientuchomay', name:'Tai Nghe Sony WF-C700N',           e:'🎧', basePrice:2990000,  seller:'Sony Vietnam',      rating:4.7, reviews:530,  sold:2200,
-    variants:[{label:'Đen',pd:0},{label:'Trắng',pd:0},{label:'Lavender',pd:0}] },
-  { id:216, cat:'dientuchomay', name:'Apple Watch Series 9 41mm',        e:'⌚', basePrice:10990000, seller:'Apple Vietnam',     rating:4.9, reviews:1100, sold:4200,
-    variants:[{label:'41mm Nhôm',pd:0},{label:'45mm Nhôm',pd:1000000},{label:'41mm Thép',pd:4000000}] },
-  { id:217, cat:'dientuchomay', name:'Samsung Galaxy Watch 6 Classic',   e:'⌚', basePrice:7490000,  seller:'Samsung Official',  rating:4.7, reviews:680,  sold:2800,
-    variants:[{label:'43mm',pd:0},{label:'47mm',pd:500000}] },
-  { id:218, cat:'dientuchomay', name:'Xiaomi Smart Band 8 Pro',          e:'⌚', basePrice:1390000,  seller:'Xiaomi Vietnam',    rating:4.6, reviews:1400, sold:7800,
-    variants:[{label:'Đen',pd:0},{label:'Trắng',pd:0},{label:'Vàng',pd:0}] },
-  { id:219, cat:'dientuchomay', name:'Pin Sạc Anker 24000mAh 140W',      e:'🔋', basePrice:890000,   seller:'Anker Vietnam',     rating:4.8, reviews:920,  sold:5600,
-    variants:[{label:'Đen',pd:0},{label:'Trắng',pd:0}] },
-  { id:220, cat:'dientuchomay', name:'Chuột Logitech MX Master 3S',      e:'🖱️', basePrice:1990000,  seller:'Logitech Vietnam',  rating:4.9, reviews:760,  sold:3400,
-    variants:[{label:'Đen',pd:0},{label:'Trắng/Xám',pd:0},{label:'Hồng',pd:0}] },
+  // ── BÚT & MỰC ──
+  { id:101, cat:'butmuc',   name:'Bút bi Thiên Long TL-027 xanh',          e:'🖊️', basePrice:5000,   seller:'Thiên Long',   rating:4.8, reviews:5600, sold:85000,
+    variants:[{label:'1 cây',pd:0},{label:'Hộp 10 cây',pd:40000},{label:'Hộp 20 cây',pd:75000}] },
+  { id:102, cat:'butmuc',   name:'Bút mực Parker Jotter xanh đen',         e:'✒️', basePrice:185000, seller:'Parker VN',    rating:4.8, reviews:920,  sold:7200,
+    variants:[{label:'Xanh đen',pd:0},{label:'Đen',pd:0},{label:'Đỏ',pd:0}] },
+  { id:103, cat:'butmuc',   name:'Bút chì gỗ 2B Staedtler Mars Lumograph', e:'✏️', basePrice:12000,  seller:'Staedtler VN', rating:4.9, reviews:1800, sold:24000,
+    variants:[{label:'1 cây',pd:0},{label:'Hộp 6 cây 2B',pd:60000},{label:'Bộ 12 loại HB-8B',pd:145000}] },
+  { id:104, cat:'butmuc',   name:'Bút highlight Stabilo Boss 4 màu',       e:'🖍️', basePrice:52000,  seller:'Stabilo VN',   rating:4.9, reviews:3400, sold:38000,
+    variants:[{label:'4 màu cơ bản',pd:0},{label:'8 màu pastel',pd:68000},{label:'4 màu neon',pd:52000}] },
+  { id:105, cat:'butmuc',   name:'Bút gel Pentel EnerGel 0.5mm',           e:'🖊️', basePrice:28000,  seller:'Pentel VN',    rating:4.9, reviews:4200, sold:52000,
+    variants:[{label:'Đen',pd:0},{label:'Xanh',pd:0},{label:'Đỏ',pd:0}] },
+  { id:106, cat:'butmuc',   name:'Mực bình Pilot Iroshizuku 50ml',         e:'🍶', basePrice:420000, seller:'Pilot VN',     rating:4.8, reviews:280,  sold:1800,
+    variants:[{label:'Xanh đen',pd:0},{label:'Nâu',pd:0},{label:'Đỏ tía',pd:30000},{label:'Xanh lục',pd:0}] },
+  { id:107, cat:'butmuc',   name:'Bút xóa Mono Zero Tombow 2.3mm',         e:'✏️', basePrice:68000,  seller:'Tombow VN',    rating:4.8, reviews:1600, sold:14000,
+    variants:[{label:'Đầu tròn',pd:0},{label:'Đầu chữ nhật',pd:0}] },
+  { id:108, cat:'butmuc',   name:'Bút lông màu Crayola 24 màu có thể rửa', e:'🎨', basePrice:95000,  seller:'Crayola VN',   rating:4.8, reviews:2100, sold:18000,
+    variants:[{label:'24 màu',pd:0},{label:'48 màu',pd:85000},{label:'64 màu',pd:155000}] },
+  { id:109, cat:'butmuc',   name:'Bút calligraphy Pilot Parallel Pen 1.5mm',e:'✒️', basePrice:155000, seller:'Pilot VN',    rating:4.7, reviews:460,  sold:3800,
+    variants:[{label:'1.5mm',pd:0},{label:'2.4mm',pd:0},{label:'3.8mm',pd:0},{label:'6.0mm',pd:0}] },
+  { id:110, cat:'butmuc',   name:'Bút chì kim Pentel GraphGear 1000 0.5',  e:'✏️', basePrice:145000, seller:'Pentel VN',    rating:4.9, reviews:780,  sold:5600,
+    variants:[{label:'0.3mm',pd:0},{label:'0.5mm',pd:0},{label:'0.7mm',pd:0},{label:'0.9mm',pd:0}] },
 
-  // ==================== LÀM ĐẸP ====================
-  { id:401, cat:'lamdep', name:'Son MAC Ruby Woo 3g',                  e:'💄', basePrice:600000,   seller:'MAC Cosmetics VN',   rating:4.9, reviews:3100, sold:14000,
-    variants:[{label:'Ruby Woo (Đỏ)',pd:0},{label:'Chili (Đỏ cam)',pd:0},{label:'Velvet Teddy (Nude)',pd:0}] },
-  { id:402, cat:'lamdep', name:'Son Dưỡng Laneige Lip Sleeping Mask',  e:'💋', basePrice:390000,   seller:'Laneige Vietnam',    rating:4.8, reviews:4200, sold:18000,
-    variants:[{label:'Berry (20g)',pd:0},{label:'Vanilla (20g)',pd:0},{label:'Apple Lime (20g)',pd:0},{label:'Gummy Bear (25g)',pd:50000}] },
-  { id:403, cat:'lamdep', name:'Kem Chống Nắng Anessa SPF50+ PA++++',  e:'🧴', basePrice:450000,   seller:'Anessa Vietnam',     rating:4.9, reviews:5600, sold:25000,
-    variants:[{label:'60ml',pd:0},{label:'90ml',pd:100000},{label:'120ml',pd:180000}] },
-  { id:404, cat:'lamdep', name:'Kem Dưỡng Ẩm CeraVe Moisturizing',    e:'🧴', basePrice:350000,   seller:'CeraVe Vietnam',     rating:4.8, reviews:2800, sold:12000,
-    variants:[{label:'177ml',pd:0},{label:'340ml',pd:150000},{label:'454ml',pd:250000}] },
-  { id:405, cat:'lamdep', name:'Serum Vitamin C Paula\'s Choice 15%',  e:'✨', basePrice:1290000,  seller:'Paula\'s Choice VN', rating:4.8, reviews:1100, sold:4800,
-    variants:[{label:'30ml',pd:0},{label:'60ml',pd:600000}] },
-  { id:406, cat:'lamdep', name:'Toner Cosrx Low pH Good Morning',      e:'🫧', basePrice:280000,   seller:'Cosrx Vietnam',      rating:4.7, reviews:3400, sold:16000,
-    variants:[{label:'150ml',pd:0},{label:'300ml',pd:150000}] },
-  { id:407, cat:'lamdep', name:'Sữa Rửa Mặt La Roche-Posay Toleriane', e:'🫧', basePrice:390000,  seller:'La Roche-Posay VN',  rating:4.8, reviews:1900, sold:8500,
-    variants:[{label:'150ml',pd:0},{label:'400ml',pd:200000}] },
-  { id:408, cat:'lamdep', name:'Mặt Nạ Mediheal NMF 10 Miếng',        e:'🧖', basePrice:150000,   seller:'Mediheal Vietnam',   rating:4.8, reviews:6700, sold:35000,
-    variants:[{label:'10 miếng',pd:0},{label:'20 miếng',pd:130000},{label:'30 miếng',pd:240000}] },
-  { id:409, cat:'lamdep', name:'Phấn Nền Maybelline Fit Me Matte',     e:'💅', basePrice:230000,   seller:'Maybelline VN',      rating:4.6, reviews:2100, sold:9800,
-    variants:[{label:'N21 Nude Beige',pd:0},{label:'N120 Classic Ivory',pd:0},{label:'N230 Natural Buff',pd:0},{label:'N310 Sun Beige',pd:0}] },
-  { id:410, cat:'lamdep', name:'Mascara Maybelline Sky High',           e:'👁️', basePrice:259000,  seller:'Maybelline VN',      rating:4.7, reviews:3800, sold:17000,
-    variants:[{label:'Đen',pd:0},{label:'Nâu',pd:0},{label:'Đen Lấp Lánh',pd:20000}] },
-  { id:411, cat:'lamdep', name:'Nước Hoa Chanel No.5 EDP 50ml',       e:'🌸', basePrice:3200000,  seller:'Chanel Beauty VN',   rating:4.9, reviews:890,  sold:2100,
-    variants:[{label:'50ml',pd:0},{label:'100ml',pd:2000000},{label:'200ml',pd:4500000}] },
-  { id:412, cat:'lamdep', name:'Nước Hoa Dior Sauvage EDT 100ml',     e:'🌸', basePrice:3500000,  seller:'Dior Beauty VN',     rating:4.9, reviews:1200, sold:3400,
-    variants:[{label:'60ml EDT',pd:-500000},{label:'100ml EDT',pd:0},{label:'200ml EDT',pd:1800000},{label:'100ml EDP',pd:500000}] },
-  { id:413, cat:'lamdep', name:'Nước Hoa Jo Malone Wood Sage & Sea',  e:'🌸', basePrice:2800000,  seller:'Jo Malone VN',       rating:4.8, reviews:540,  sold:1200,
-    variants:[{label:'30ml',pd:-800000},{label:'100ml',pd:0},{label:'175ml',pd:1200000}] },
-  { id:414, cat:'lamdep', name:'Dầu Gội Pantene Pro-V Repair & Care', e:'🧴', basePrice:115000,   seller:'Pantene Vietnam',    rating:4.5, reviews:1800, sold:9200,
-    variants:[{label:'380ml',pd:0},{label:'650ml',pd:60000},{label:'1.2L',pd:130000}] },
-  { id:415, cat:'lamdep', name:'Serum Retinol La Roche-Posay B3',     e:'✨', basePrice:780000,   seller:'La Roche-Posay VN',  rating:4.7, reviews:730,  sold:2900,
-    variants:[{label:'30ml',pd:0},{label:'40ml',pd:150000}] },
-  { id:416, cat:'lamdep', name:'Tẩy Trang Bioderma Sensibio 500ml',   e:'🫧', basePrice:420000,   seller:'Bioderma Vietnam',   rating:4.9, reviews:4100, sold:19000,
-    variants:[{label:'250ml',pd:-120000},{label:'500ml',pd:0},{label:'1L',pd:280000}] },
-  { id:417, cat:'lamdep', name:'Phấn Phủ Innisfree No Sebum Powder',  e:'💄', basePrice:290000,   seller:'Innisfree Vietnam',  rating:4.7, reviews:2300, sold:11000,
-    variants:[{label:'5g',pd:0},{label:'10g',pd:90000}] },
-  { id:418, cat:'lamdep', name:'Kem Cushion LANEIGE Neo Foundation',  e:'💅', basePrice:620000,   seller:'Laneige Vietnam',    rating:4.7, reviews:980,  sold:4200,
-    variants:[{label:'N21 Light Beige',pd:0},{label:'N23 Natural Beige',pd:0},{label:'N25 Warm Beige',pd:0}] },
-  { id:419, cat:'lamdep', name:'Xịt Khoáng Evian Facial Spray 300ml', e:'💦', basePrice:210000,   seller:'Evian Vietnam',      rating:4.6, reviews:1400, sold:6800,
-    variants:[{label:'50ml',pd:-130000},{label:'150ml',pd:-70000},{label:'300ml',pd:0}] },
-  { id:420, cat:'lamdep', name:'Kem Chống Nắng Skin Aqua UV SPF50+',  e:'🧴', basePrice:180000,   seller:'Skin Aqua VN',       rating:4.7, reviews:3200, sold:15000,
-    variants:[{label:'25g',pd:0},{label:'40g',pd:60000}] },
-
-  // ==================== SÁCH ====================
-  { id:601, cat:'sach', name:'Đắc Nhân Tâm – Dale Carnegie',           e:'📚', basePrice:79000,    seller:'Fahasa',             rating:4.9, reviews:8900, sold:45000,
-    variants:[{label:'Bìa mềm thường',pd:0},{label:'Bìa cứng đặc biệt',pd:50000}] },
-  { id:602, cat:'sach', name:'Nhà Giả Kim – Paulo Coelho',              e:'📖', basePrice:82000,    seller:'Tiki Book',          rating:4.8, reviews:5200, sold:28000,
-    variants:[{label:'Bìa mềm',pd:0},{label:'Bìa cứng tái bản',pd:40000}] },
-  { id:603, cat:'sach', name:'Atomic Habits – James Clear',             e:'📗', basePrice:99000,    seller:'Alpha Books',        rating:4.9, reviews:6100, sold:32000,
-    variants:[{label:'Bìa mềm',pd:0},{label:'Bìa cứng',pd:45000}] },
-  { id:604, cat:'sach', name:'Sapiens – Lược Sử Loài Người',            e:'📕', basePrice:129000,   seller:'NXB Thế Giới',       rating:4.8, reviews:3400, sold:18000,
-    variants:[{label:'Bìa mềm 1 tập',pd:0},{label:'Bìa cứng đặc biệt',pd:80000}] },
-  { id:605, cat:'sach', name:'Tư Duy Nhanh và Chậm – Daniel Kahneman', e:'📘', basePrice:109000,   seller:'Nhã Nam',            rating:4.8, reviews:2800, sold:14000,
-    variants:[{label:'Bìa mềm',pd:0}] },
-  { id:606, cat:'sach', name:'Người Giàu Nhất Thành Babylon',           e:'📙', basePrice:65000,    seller:'NXB Lao Động',       rating:4.7, reviews:4100, sold:22000,
-    variants:[{label:'Bìa mềm',pd:0},{label:'Bìa cứng',pd:35000}] },
-  { id:607, cat:'sach', name:'Dám Nghĩ Lớn – David J. Schwartz',       e:'📚', basePrice:88000,    seller:'First News',         rating:4.7, reviews:2900, sold:16000,
-    variants:[{label:'Bìa mềm',pd:0},{label:'Bìa cứng tái bản',pd:40000}] },
-  { id:608, cat:'sach', name:'Zero to One – Peter Thiel',               e:'📙', basePrice:115000,   seller:'NXB Thế Giới',       rating:4.8, reviews:1800, sold:9500,
-    variants:[{label:'Bìa mềm',pd:0}] },
-  { id:609, cat:'sach', name:'Start With Why – Simon Sinek',            e:'📚', basePrice:105000,   seller:'Alpha Books',        rating:4.8, reviews:1500, sold:8200,
-    variants:[{label:'Bìa mềm',pd:0}] },
-  { id:610, cat:'sach', name:'Tuổi Trẻ Đáng Giá Bao Nhiêu – Rosie',   e:'📖', basePrice:72000,    seller:'NXB Hội Nhà Văn',    rating:4.6, reviews:5400, sold:31000,
-    variants:[{label:'Bìa mềm',pd:0},{label:'Tái bản có bổ sung',pd:20000}] },
-  { id:611, cat:'sach', name:'Cho Tôi Xin Một Vé Đi Tuổi Thơ',        e:'📗', basePrice:68000,    seller:'NXB Trẻ',            rating:4.7, reviews:4800, sold:27000,
-    variants:[{label:'Bìa mềm',pd:0}] },
-  { id:612, cat:'sach', name:'Harry Potter Tập 1 – J.K. Rowling',      e:'📙', basePrice:109000,   seller:'NXB Trẻ',            rating:4.9, reviews:7200, sold:38000,
-    variants:[{label:'Bìa mềm',pd:0},{label:'Bìa cứng màu',pd:80000}] },
-  { id:613, cat:'sach', name:'Mật Mã Da Vinci – Dan Brown',             e:'📚', basePrice:105000,   seller:'Đinh Tị',            rating:4.7, reviews:3100, sold:17000,
-    variants:[{label:'Bìa mềm',pd:0},{label:'Bìa cứng',pd:50000}] },
-  { id:614, cat:'sach', name:'Cây Cam Ngọt Của Tôi – José Mauro',      e:'📖', basePrice:85000,    seller:'Nhã Nam',            rating:4.9, reviews:6800, sold:36000,
-    variants:[{label:'Bìa mềm thường',pd:0},{label:'Bìa cứng đặc biệt',pd:60000}] },
-  { id:615, cat:'sach', name:'Nghĩ Giàu Làm Giàu – Napoleon Hill',     e:'📘', basePrice:79000,    seller:'NXB Lao Động',       rating:4.7, reviews:3600, sold:20000,
+  // ── SÁCH & TỪ ĐIỂN ──
+  { id:201, cat:'sachdich',  name:'Từ điển Anh-Việt 160.000 từ NXB Trẻ',   e:'📖', basePrice:185000, seller:'NXB Trẻ',      rating:4.8, reviews:2800, sold:22000,
     variants:[{label:'Bìa mềm',pd:0},{label:'Bìa cứng',pd:40000}] },
-  { id:616, cat:'sach', name:'Số Đỏ – Vũ Trọng Phụng',                e:'📕', basePrice:58000,    seller:'NXB Hội Nhà Văn',    rating:4.8, reviews:2900, sold:15000,
-    variants:[{label:'Bìa mềm',pd:0}] },
-  { id:617, cat:'sach', name:'Không Gia Đình – Hector Malot',          e:'📘', basePrice:69000,    seller:'NXB Trẻ',            rating:4.7, reviews:1800, sold:9800,
-    variants:[{label:'Bìa mềm',pd:0}] },
-  { id:618, cat:'sach', name:'Đừng Bao Giờ Đi Ăn Một Mình',           e:'📗', basePrice:95000,    seller:'First News',         rating:4.6, reviews:1200, sold:6800,
-    variants:[{label:'Bìa mềm',pd:0}] },
-  { id:619, cat:'sach', name:'Rich Dad Poor Dad – Robert Kiyosaki',    e:'📙', basePrice:99000,    seller:'Alpha Books',        rating:4.8, reviews:4200, sold:23000,
-    variants:[{label:'Bìa mềm',pd:0},{label:'Bìa cứng tái bản',pd:50000}] },
-  { id:620, cat:'sach', name:'The Psychology of Money – M. Housel',    e:'📚', basePrice:109000,   seller:'Fahasa',             rating:4.8, reviews:2100, sold:11000,
-    variants:[{label:'Bìa mềm',pd:0}] },
+  { id:202, cat:'sachdich',  name:'SGK Toán 10 – Kết nối tri thức',         e:'📐', basePrice:28000,  seller:'NXB GD VN',    rating:4.7, reviews:3400, sold:45000,
+    variants:[{label:'Tập 1',pd:0},{label:'Tập 2',pd:0}] },
+  { id:203, cat:'sachdich',  name:'SGK Tiếng Anh 10 Global Success',        e:'📗', basePrice:32000,  seller:'NXB GD VN',    rating:4.8, reviews:2900, sold:38000,
+    variants:[{label:'Student Book',pd:0},{label:'Workbook',pd:28000}] },
+  { id:204, cat:'sachdich',  name:'Oxford Advanced Dictionary 10th Ed.',    e:'📚', basePrice:650000, seller:'Oxford VN',    rating:4.9, reviews:1800, sold:12000,
+    variants:[{label:'Bìa mềm',pd:0},{label:'Bìa cứng + DVD',pd:150000}] },
+  { id:205, cat:'sachdich',  name:'Luyện thi THPT QG môn Toán – Megabook', e:'📘', basePrice:120000, seller:'Megabook',     rating:4.8, reviews:4200, sold:35000,
+    variants:[{label:'Toán',pd:0},{label:'Lý',pd:0},{label:'Hóa',pd:0},{label:'Sinh',pd:0},{label:'Anh',pd:0}] },
+  { id:206, cat:'sachdich',  name:'Từ điển Hán-Việt Thiều Chửu',           e:'📕', basePrice:95000,  seller:'NXB HN',       rating:4.7, reviews:980,  sold:7800,
+    variants:[{label:'Bìa mềm',pd:0},{label:'Bìa cứng',pd:30000}] },
+  { id:207, cat:'sachdich',  name:'Cambridge IELTS 18 Official with Audio', e:'📙', basePrice:220000, seller:'Cambridge VN', rating:4.9, reviews:5600, sold:48000,
+    variants:[{label:'Academic',pd:0},{label:'General Training',pd:0}] },
+  { id:208, cat:'sachdich',  name:'Vở bài tập Tiếng Anh lớp 11 mới',       e:'📔', basePrice:24000,  seller:'NXB GD VN',    rating:4.6, reviews:1800, sold:28000,
+    variants:[{label:'Tập 1',pd:0},{label:'Tập 2',pd:0}] },
+  { id:209, cat:'sachdich',  name:'Sách grammar Focus in Use Intermediate', e:'📗', basePrice:195000, seller:'Cambridge VN', rating:4.9, reviews:3200, sold:25000,
+    variants:[{label:'Elementary',pd:-30000},{label:'Pre-Intermediate',pd:-15000},{label:'Intermediate',pd:0},{label:'Advanced',pd:15000}] },
+  { id:210, cat:'sachdich',  name:'Từ điển kỹ thuật Anh-Việt chuyên ngành',e:'📒', basePrice:145000, seller:'NXB KH&KT',    rating:4.6, reviews:420,  sold:3200,
+    variants:[{label:'Cơ khí',pd:0},{label:'Điện tử',pd:0},{label:'Xây dựng',pd:0},{label:'Tin học',pd:0}] },
 
-  // ==================== THỂ THAO ====================
-  { id:801, cat:'thethao', name:'Giày Nike Air Force 1 \'07 White',    e:'👟', basePrice:1890000,  seller:'Nike Vietnam',       rating:4.9, reviews:5600, sold:28000,
-    variants:[{label:'36',pd:-100000},{label:'37',pd:0},{label:'38',pd:0},{label:'39',pd:0},{label:'40',pd:0},{label:'41',pd:0},{label:'42',pd:0},{label:'43',pd:100000}] },
-  { id:802, cat:'thethao', name:'Giày Adidas Ultraboost 22',           e:'👟', basePrice:2790000,  seller:'Adidas Vietnam',     rating:4.8, reviews:3200, sold:14000,
-    variants:[{label:'36',pd:-100000},{label:'37',pd:0},{label:'38',pd:0},{label:'39',pd:0},{label:'40',pd:0},{label:'41',pd:0},{label:'42',pd:0},{label:'43',pd:0}] },
-  { id:803, cat:'thethao', name:'Giày Converse Chuck Taylor All Star',  e:'👟', basePrice:1090000,  seller:'Converse Vietnam',   rating:4.7, reviews:4100, sold:19000,
-    variants:[{label:'36',pd:0},{label:'37',pd:0},{label:'38',pd:0},{label:'39',pd:0},{label:'40',pd:0},{label:'41',pd:0},{label:'42',pd:0}] },
-  { id:804, cat:'thethao', name:'Giày Nike Revolution 7',              e:'👟', basePrice:1290000,  seller:'Nike Vietnam',       rating:4.6, reviews:1800, sold:8200,
-    variants:[{label:'36',pd:0},{label:'37',pd:0},{label:'38',pd:0},{label:'39',pd:0},{label:'40',pd:0},{label:'41',pd:0},{label:'42',pd:0}] },
-  { id:805, cat:'thethao', name:'Giày Puma Suede Classic XXI',         e:'👟', basePrice:1490000,  seller:'Puma Vietnam',       rating:4.6, reviews:1100, sold:5200,
-    variants:[{label:'36',pd:0},{label:'37',pd:0},{label:'38',pd:0},{label:'39',pd:0},{label:'40',pd:0},{label:'41',pd:0},{label:'42',pd:0}] },
-  { id:806, cat:'thethao', name:'Vợt Cầu Lông Yonex Astrox 88S Pro',  e:'🏸', basePrice:3290000,  seller:'Yonex Vietnam',      rating:4.9, reviews:680,  sold:2800,
-    variants:[{label:'4U G5 (Nhẹ hơn)',pd:0},{label:'3U G4 (Nặng hơn)',pd:200000}] },
-  { id:807, cat:'thethao', name:'Vợt Cầu Lông Victor Thruster K 9000', e:'🏸', basePrice:2490000,  seller:'Victor Vietnam',     rating:4.8, reviews:420,  sold:1800,
-    variants:[{label:'3U G5',pd:0},{label:'4U G5',pd:0}] },
-  { id:808, cat:'thethao', name:'Vợt Tennis Wilson Clash 100 V2',      e:'🎾', basePrice:4290000,  seller:'Wilson Vietnam',     rating:4.8, reviews:290,  sold:980,
-    variants:[{label:'4 3/8 tay cầm',pd:0},{label:'4 1/2 tay cầm',pd:0}] },
-  { id:809, cat:'thethao', name:'Bóng Đá Adidas UCL Pro 2024',         e:'⚽', basePrice:590000,   seller:'Adidas Vietnam',     rating:4.7, reviews:840,  sold:4200,
-    variants:[{label:'Size 4',pd:-50000},{label:'Size 5',pd:0}] },
-  { id:810, cat:'thethao', name:'Bóng Rổ Spalding NBA Official Game',  e:'🏀', basePrice:690000,   seller:'Spalding Vietnam',   rating:4.7, reviews:520,  sold:2600,
-    variants:[{label:'Size 5',pd:-50000},{label:'Size 6',pd:-30000},{label:'Size 7',pd:0}] },
-  { id:811, cat:'thethao', name:'Tạ Tay Điều Chỉnh được 20kg Bowflex', e:'🏋️', basePrice:4990000, seller:'Bowflex Vietnam',    rating:4.9, reviews:310,  sold:1100,
-    variants:[{label:'Bộ 1 tạ (10kg)',pd:-2000000},{label:'Bộ 2 tạ (20kg)',pd:0}] },
-  { id:812, cat:'thethao', name:'Thảm Yoga Manduka PRO 6mm',           e:'🧘', basePrice:2990000,  seller:'Manduka Vietnam',    rating:4.9, reviews:420,  sold:1800,
-    variants:[{label:'Đen',pd:0},{label:'Tím',pd:0},{label:'Xanh',pd:0}] },
-  { id:813, cat:'thethao', name:'Xe Đạp Thể Thao Asama 26"',           e:'🚴', basePrice:3490000,  seller:'Asama Sport',        rating:4.6, reviews:290,  sold:980,
-    variants:[{label:'Size M',pd:0},{label:'Size L',pd:200000}] },
-  { id:814, cat:'thethao', name:'Túi Gym Nike Brasilia 9.5 Duffel',    e:'🎒', basePrice:990000,   seller:'Nike Vietnam',       rating:4.7, reviews:680,  sold:3200,
-    variants:[{label:'S – 30L',pd:-100000},{label:'M – 41L',pd:0},{label:'L – 60L',pd:200000}] },
-  { id:815, cat:'thethao', name:'Găng Tay Boxing Everlast Pro Style',  e:'🥊', basePrice:590000,   seller:'Everlast Vietnam',   rating:4.6, reviews:390,  sold:1700,
-    variants:[{label:'10 oz',pd:0},{label:'12 oz',pd:50000},{label:'14 oz',pd:100000}] },
-  { id:816, cat:'thethao', name:'Áo Thi Đấu Nike Dri-FIT',             e:'👕', basePrice:590000,   seller:'Nike Vietnam',       rating:4.7, reviews:1100, sold:5400,
-    variants:[{label:'S',pd:0},{label:'M',pd:0},{label:'L',pd:0},{label:'XL',pd:50000}] },
-  { id:817, cat:'thethao', name:'Dây Nhảy Tốc Độ Reebok Speed',       e:'🪢', basePrice:280000,   seller:'Reebok Vietnam',     rating:4.6, reviews:590,  sold:2900,
-    variants:[{label:'3m',pd:0},{label:'3.5m',pd:30000}] },
-  { id:818, cat:'thethao', name:'Bình Nước Thể Thao Hydro Flask 621ml',e:'🥤', basePrice:650000,   seller:'Hydro Flask VN',     rating:4.8, reviews:780,  sold:3800,
-    variants:[{label:'Đen',pd:0},{label:'Xanh Navy',pd:0},{label:'Đỏ',pd:0},{label:'Cam',pd:0}] },
-  { id:819, cat:'thethao', name:'Quần Short Tập Gym Adidas Pacer 3S',  e:'🩲', basePrice:490000,   seller:'Adidas Vietnam',     rating:4.6, reviews:760,  sold:3600,
-    variants:[{label:'S',pd:0},{label:'M',pd:0},{label:'L',pd:0},{label:'XL',pd:0}] },
-  { id:820, cat:'thethao', name:'Bộ Dụng Cụ Bơi Speedo Arena Pro',    e:'🏊', basePrice:890000,   seller:'Speedo Vietnam',     rating:4.7, reviews:310,  sold:1300,
-    variants:[{label:'S',pd:0},{label:'M',pd:0},{label:'L',pd:0}] },
+  // ── DỤNG CỤ TOÁN ──
+  { id:301, cat:'dungcutoan', name:'Compa vẽ toán Staedtler 550 chính hãng',e:'📐', basePrice:85000,  seller:'Staedtler VN', rating:4.8, reviews:1200, sold:9800,
+    variants:[{label:'Compa đơn',pd:0},{label:'Bộ 5 món',pd:65000},{label:'Bộ 9 món',pd:130000}] },
+  { id:302, cat:'dungcutoan', name:'Thước kẻ 30cm inox Thành Long',         e:'📏', basePrice:15000,  seller:'Thành Long',   rating:4.6, reviews:980,  sold:18000,
+    variants:[{label:'20cm',pd:-4000},{label:'30cm',pd:0},{label:'50cm',pd:12000}] },
+  { id:303, cat:'dungcutoan', name:'Êke nhựa trong 25cm bộ 2 cái',          e:'📐', basePrice:18000,  seller:'Colokit',      rating:4.7, reviews:760,  sold:12000,
+    variants:[{label:'Bộ 2 chiếc',pd:0},{label:'Bộ 4 chiếc',pd:30000}] },
+  { id:304, cat:'dungcutoan', name:'Máy tính Casio fx-580VN X',             e:'🖩',  basePrice:490000, seller:'Casio Vietnam', rating:4.9, reviews:4800, sold:38000,
+    variants:[{label:'fx-570VN X',pd:-100000},{label:'fx-580VN X',pd:0},{label:'fx-991EX',pd:50000}] },
+  { id:305, cat:'dungcutoan', name:'Thước đo góc 180° nhựa trong',          e:'📐', basePrice:12000,  seller:'Colokit',      rating:4.6, reviews:540,  sold:9200,
+    variants:[{label:'10cm',pd:0},{label:'15cm',pd:5000}] },
+  { id:306, cat:'dungcutoan', name:'Compa điện tử tự động Maped',           e:'🔵', basePrice:145000, seller:'Maped VN',     rating:4.8, reviews:620,  sold:4800,
+    variants:[{label:'Maped Comfort',pd:0},{label:'Maped Study',pd:30000}] },
+  { id:307, cat:'dungcutoan', name:'Bảng vẽ hình hình học A3 từ tính',      e:'📋', basePrice:220000, seller:'Drawing Board', rating:4.7, reviews:280,  sold:2100,
+    variants:[{label:'A4',pd:-80000},{label:'A3',pd:0}] },
+  { id:308, cat:'dungcutoan', name:'Máy tính Texas Instruments TI-84 Plus', e:'🖩',  basePrice:1850000, seller:'TI Vietnam',  rating:4.9, reviews:380,  sold:1800,
+    variants:[{label:'TI-84 Plus CE',pd:0},{label:'TI-Nspire CX',pd:850000}] },
+  { id:309, cat:'dungcutoan', name:'Bộ dụng cụ vẽ kỹ thuật 7 món Rotring', e:'✏️', basePrice:380000, seller:'Rotring VN',   rating:4.8, reviews:420,  sold:3200,
+    variants:[{label:'Bộ 7 món',pd:0},{label:'Bộ 12 món',pd:280000}] },
+  { id:310, cat:'dungcutoan', name:'Giấy kẻ ô li toán học 50 tờ A4',       e:'📃', basePrice:22000,  seller:'Papershop',    rating:4.5, reviews:320,  sold:5600,
+    variants:[{label:'50 tờ',pd:0},{label:'100 tờ',pd:35000}] },
+
+  // ── NGHỆ THUẬT & THỦ CÔNG ──
+  { id:401, cat:'nghethuat', name:'Màu nước Winsor & Newton Cotman 12 màu', e:'🎨', basePrice:285000, seller:'W&N Vietnam',  rating:4.9, reviews:980,  sold:7200,
+    variants:[{label:'12 màu',pd:0},{label:'24 màu',pd:380000},{label:'40 màu',pd:680000}] },
+  { id:402, cat:'nghethuat', name:'Màu acrylic Reeves 12×75ml',             e:'🖌️', basePrice:320000, seller:'Reeves VN',    rating:4.8, reviews:620,  sold:4800,
+    variants:[{label:'12 màu 22ml',pd:-80000},{label:'12 màu 75ml',pd:0},{label:'24 màu 75ml',pd:580000}] },
+  { id:403, cat:'nghethuat', name:'Bộ màu chì Faber-Castell 36 màu',       e:'🎨', basePrice:185000, seller:'Faber-Castell', rating:4.9, reviews:2800, sold:22000,
+    variants:[{label:'12 màu',pd:-80000},{label:'24 màu',pd:-50000},{label:'36 màu',pd:0},{label:'60 màu',pd:280000}] },
+  { id:404, cat:'nghethuat', name:'Giấy vẽ màu nước Canson 300gsm A4',     e:'🖼️', basePrice:85000,  seller:'Canson VN',    rating:4.8, reviews:480,  sold:3600,
+    variants:[{label:'10 tờ A4',pd:0},{label:'20 tờ A4',pd:160000},{label:'10 tờ A3',pd:120000}] },
+  { id:405, cat:'nghethuat', name:'Kéo thủ công Fiskars 21cm',              e:'✂️', basePrice:95000,  seller:'Fiskars VN',   rating:4.9, reviews:1200, sold:9800,
+    variants:[{label:'Trẻ em 13cm',pd:-35000},{label:'Học sinh 17cm',pd:-20000},{label:'Đa năng 21cm',pd:0}] },
+  { id:406, cat:'nghethuat', name:'Súng bắn keo nến mini 20W',              e:'🔫', basePrice:68000,  seller:'CraftTools',   rating:4.7, reviews:1800, sold:14000,
+    variants:[{label:'Mini 20W',pd:0},{label:'Tiêu chuẩn 40W',pd:40000},{label:'Lớn 60W',pd:80000}] },
+  { id:407, cat:'nghethuat', name:'Keo dán thủ công UHU All Purpose 125ml', e:'🧴', basePrice:52000,  seller:'UHU Vietnam',  rating:4.8, reviews:920,  sold:8400,
+    variants:[{label:'35ml',pd:-25000},{label:'125ml',pd:0},{label:'250ml',pd:65000}] },
+  { id:408, cat:'nghethuat', name:'Bộ màu sáp Crayola 64 màu',              e:'🖍️', basePrice:145000, seller:'Crayola VN',   rating:4.8, reviews:2400, sold:19000,
+    variants:[{label:'24 màu',pd:-75000},{label:'48 màu',pd:-35000},{label:'64 màu',pd:0},{label:'96 màu',pd:85000}] },
+  { id:409, cat:'nghethuat', name:'Đất nặn Fimo Professional 85g',          e:'🟡', basePrice:65000,  seller:'Staedtler VN', rating:4.8, reviews:560,  sold:4200,
+    variants:[{label:'Trắng',pd:0},{label:'Đen',pd:0},{label:'Đỏ',pd:0},{label:'Vàng',pd:0},{label:'Xanh',pd:0}] },
+  { id:410, cat:'nghethuat', name:'Băng keo washi 15mm×10m họa tiết',       e:'🎀', basePrice:28000,  seller:'Washi Store',  rating:4.7, reviews:1600, sold:13000,
+    variants:[{label:'1 cuộn',pd:0},{label:'Set 3 cuộn',pd:65000},{label:'Set 5 cuộn',pd:100000}] },
+
+  // ── BALO & TÚI HỌC ──
+  { id:501, cat:'balotui',   name:'Balo học sinh Sakos Tina 18L chống nước',e:'🎒', basePrice:380000, seller:'Sakos',        rating:4.8, reviews:2800, sold:18000,
+    variants:[{label:'Đen',pd:0},{label:'Xanh navy',pd:0},{label:'Hồng',pd:0},{label:'Xám',pd:0}] },
+  { id:502, cat:'balotui',   name:'Balo laptop 15.6" Tucano Lato',          e:'🎒', basePrice:850000, seller:'Tucano VN',    rating:4.9, reviews:980,  sold:6800,
+    variants:[{label:'Đen',pd:0},{label:'Xanh',pd:0}] },
+  { id:503, cat:'balotui',   name:'Hộp bút Oxford Twist xoay 360°',         e:'🖊️', basePrice:68000,  seller:'Oxford VN',    rating:4.7, reviews:1200, sold:9800,
+    variants:[{label:'Đen',pd:0},{label:'Xanh',pd:0},{label:'Hồng',pd:0},{label:'Vàng',pd:0}] },
+  { id:504, cat:'balotui',   name:'Túi đựng bút vải canvas 3 ngăn',         e:'👜', basePrice:45000,  seller:'Canvas Shop',  rating:4.6, reviews:840,  sold:7200,
+    variants:[{label:'Đen',pd:0},{label:'Be',pd:0},{label:'Xanh rêu',pd:0}] },
+  { id:505, cat:'balotui',   name:'Balo thể thao Adidas Core 26L',          e:'🎒', basePrice:620000, seller:'Adidas VN',    rating:4.8, reviews:1800, sold:12000,
+    variants:[{label:'Đen',pd:0},{label:'Trắng',pd:0},{label:'Xanh',pd:0}] },
+  { id:506, cat:'balotui',   name:'Hộp đựng đồ dùng học tập 3 tầng A4',    e:'📦', basePrice:145000, seller:'Deli VN',      rating:4.7, reviews:620,  sold:5400,
+    variants:[{label:'Trắng',pd:0},{label:'Đen',pd:0},{label:'Xanh',pd:0}] },
+  { id:507, cat:'balotui',   name:'Balo du lịch học sinh Kipling Seoul 23L',e:'🎒', basePrice:1250000, seller:'Kipling VN',  rating:4.9, reviews:580,  sold:3200,
+    variants:[{label:'Đen',pd:0},{label:'Navy',pd:0},{label:'Xanh lam',pd:0},{label:'Đỏ',pd:0}] },
+  { id:508, cat:'balotui',   name:'Túi đựng laptop sleeve 13" nỉ',         e:'💼', basePrice:95000,  seller:'Sleeve VN',    rating:4.6, reviews:480,  sold:4100,
+    variants:[{label:'11"',pd:-20000},{label:'13"',pd:0},{label:'14"',pd:20000},{label:'15"',pd:35000}] },
+
+  // ── THIẾT BỊ HỌC TẬP ──
+  { id:601, cat:'dientuhoc', name:'Máy tính Casio fx-580VN X phiên bản mới',e:'🖩', basePrice:490000, seller:'Casio Vietnam', rating:4.9, reviews:5200, sold:42000,
+    variants:[{label:'fx-580VN X',pd:0},{label:'fx-991EX Classwiz',pd:60000}] },
+  { id:602, cat:'dientuhoc', name:'Máy chiếu mini Blitzwolf BW-V3 FHD',    e:'📽️', basePrice:2850000, seller:'Blitzwolf VN', rating:4.8, reviews:420,  sold:2800,
+    variants:[{label:'720p HD',pd:-500000},{label:'1080p FHD',pd:0}] },
+  { id:603, cat:'dientuhoc', name:'Bảng viết thông minh Xiaomi LCD 13.5"', e:'📱', basePrice:320000, seller:'Xiaomi VN',    rating:4.8, reviews:1800, sold:14000,
+    variants:[{label:'10"',pd:-80000},{label:'13.5"',pd:0}] },
+  { id:604, cat:'dientuhoc', name:'Tai nghe học online chống ồn Sony ZX110',e:'🎧', basePrice:380000, seller:'Sony VN',      rating:4.7, reviews:2400, sold:18000,
+    variants:[{label:'Đen',pd:0},{label:'Trắng',pd:0},{label:'Đỏ',pd:0}] },
+  { id:605, cat:'dientuhoc', name:'Đèn học chống cận Yeelight LED 5W',     e:'💡', basePrice:285000, seller:'Yeelight VN',  rating:4.8, reviews:3200, sold:25000,
+    variants:[{label:'Trắng 5W',pd:0},{label:'Trắng 9W',pd:60000},{label:'RGB 9W',pd:120000}] },
+  { id:606, cat:'dientuhoc', name:'Bút ghi âm điện tử Olympus VN-741PC',   e:'🎙️', basePrice:850000, seller:'Olympus VN',   rating:4.7, reviews:580,  sold:3800,
+    variants:[{label:'2GB',pd:0},{label:'4GB',pd:150000}] },
+  { id:607, cat:'dientuhoc', name:'Màn hình máy tính 24" FHD cho học sinh', e:'🖥️', basePrice:3200000, seller:'Acer VN',     rating:4.8, reviews:980,  sold:5600,
+    variants:[{label:'21.5" FHD',pd:-500000},{label:'24" FHD',pd:0},{label:'27" QHD',pd:1200000}] },
+  { id:608, cat:'dientuhoc', name:'Bàn phím không dây Logitech K380',       e:'⌨️', basePrice:780000, seller:'Logitech VN',  rating:4.9, reviews:2800, sold:19000,
+    variants:[{label:'Hồng',pd:0},{label:'Xanh',pd:0},{label:'Xám đen',pd:0}] },
+  { id:609, cat:'dientuhoc', name:'Webcam học online Logitech C270 HD',     e:'📷', basePrice:580000, seller:'Logitech VN',  rating:4.7, reviews:1600, sold:12000,
+    variants:[{label:'C270 720p',pd:0},{label:'C505 HD',pd:120000},{label:'C920 1080p',pd:420000}] },
+  { id:610, cat:'dientuhoc', name:'iPad 10.9" WiFi 64GB – Học trực tuyến', e:'📱', basePrice:9990000, seller:'Apple VN',    rating:4.9, reviews:3800, sold:22000,
+    variants:[{label:'64GB WiFi',pd:0},{label:'256GB WiFi',pd:3000000},{label:'64GB WiFi+Cell',pd:2000000}] },
+
+  // ── VĂN PHÒNG PHẨM ──
+  { id:701, cat:'vanphong',  name:'Ghim kẹp giấy Deli 50mm hộp 50 cái',    e:'📎', basePrice:18000,  seller:'Deli VN',      rating:4.6, reviews:980,  sold:16000,
+    variants:[{label:'32mm hộp 100',pd:-5000},{label:'50mm hộp 50',pd:0},{label:'77mm hộp 24',pd:8000}] },
+  { id:702, cat:'vanphong',  name:'Dập ghim Kangaro DS-23S 24/6',           e:'📌', basePrice:62000,  seller:'Kangaro VN',   rating:4.8, reviews:1200, sold:9800,
+    variants:[{label:'Mini 10/5',pd:-20000},{label:'Chuẩn 24/6',pd:0},{label:'Lớn 24/8',pd:40000}] },
+  { id:703, cat:'vanphong',  name:'Hồ dán sách vở UHU Twist & Glue 40g',   e:'🧴', basePrice:28000,  seller:'UHU Vietnam',  rating:4.7, reviews:1600, sold:14000,
+    variants:[{label:'8g',pd:-15000},{label:'21g',pd:-8000},{label:'40g',pd:0},{label:'95g',pd:28000}] },
+  { id:704, cat:'vanphong',  name:'Băng keo trong 3M Scotch 18mm×33m',      e:'🧻', basePrice:38000,  seller:'3M Vietnam',   rating:4.8, reviews:2100, sold:18000,
+    variants:[{label:'12mm×33m',pd:-8000},{label:'18mm×33m',pd:0},{label:'24mm×66m',pd:28000}] },
+  { id:705, cat:'vanphong',  name:'Bìa đựng hồ sơ nhựa cứng A4 màu sắc',  e:'📁', basePrice:12000,  seller:'Colokit',      rating:4.6, reviews:840,  sold:12000,
+    variants:[{label:'1 bìa',pd:0},{label:'Set 10 bìa 10 màu',pd:95000}] },
+  { id:706, cat:'vanphong',  name:'Cặp đựng tài liệu A4 khóa gài Leobro',  e:'📂', basePrice:65000,  seller:'Leobro VN',    rating:4.7, reviews:580,  sold:4800,
+    variants:[{label:'Đen',pd:0},{label:'Xanh',pd:0},{label:'Đỏ',pd:0}] },
+  { id:707, cat:'vanphong',  name:'Bảng viết bảng mini 30×40cm + phấn',    e:'🟫', basePrice:85000,  seller:'School Tools',  rating:4.7, reviews:920,  sold:7800,
+    variants:[{label:'Trắng',pd:0},{label:'Xanh',pd:0}] },
+  { id:708, cat:'vanphong',  name:'Tẩy chì Staedtler Mars Plastic nhỏ',    e:'⬜', basePrice:12000,  seller:'Staedtler VN', rating:4.9, reviews:4200, sold:48000,
+    variants:[{label:'1 cái',pd:0},{label:'Set 3 cái',pd:28000},{label:'Set 5 cái',pd:42000}] },
+  { id:709, cat:'vanphong',  name:'Cọ vẽ Giấy mềm 10 cây đa năng',        e:'🖌️', basePrice:38000,  seller:'Giấy Mềm',     rating:4.7, reviews:680,  sold:5600,
+    variants:[{label:'Set 5 cây nhỏ',pd:-15000},{label:'Set 10 cây đa dạng',pd:0},{label:'Set 15 cây cao cấp',pd:45000}] },
+  { id:710, cat:'vanphong',  name:'Lịch học – Planner 2026 bìa cứng A5',   e:'📅', basePrice:68000,  seller:'Lịch Đẹp VN',  rating:4.8, reviews:1200, sold:9800,
+    variants:[{label:'A5 bìa mềm',pd:-15000},{label:'A5 bìa cứng',pd:0},{label:'A4 bìa cứng',pd:30000}] },
 ];
 
-// Nhân bản để đủ số lượng (mỗi danh mục ~200 sp)
+// ── Nhân bản để đủ 200 SP/danh mục ──
 const PRODUCTS = (function(){
-  const base = PRODUCT_CATALOG;
-  const extra = [];
-  const cats = ['thoitrang','dientuchomay','lamdep','sach','thethao'];
-  // Tính số sản phẩm gốc mỗi danh mục
-  const countPerCat = {};
-  cats.forEach(c => countPerCat[c] = base.filter(p=>p.cat===c).length);
+  // Fix typo trong variants
+  PRODUCT_CATALOG.forEach(p => {
+    if (p.variants) p.variants = p.variants.map(v => ({label: v.label||'', pd: v.pd||0}));
+  });
+
+  const list = [...PRODUCT_CATALOG];
+  const catKeys = Object.keys(CATS);
+  const colors = ['Xanh dương','Đỏ tươi','Vàng chanh','Xanh lá','Tím lavender','Hồng phấn','Cam đất','Xám bạc','Đen matte','Trắng ivory'];
   let nextId = 2000;
-  cats.forEach(cat => {
-    const catProds = base.filter(p=>p.cat===cat);
+
+  catKeys.forEach(cat => {
+    const catProds = PRODUCT_CATALOG.filter(p => p.cat === cat);
     const needed = 200 - catProds.length;
-    const variants_colors = ['Đen','Trắng','Đỏ','Xanh Navy','Hồng Đất','Xám Khói','Vàng Kem','Tím Oải Hương','Bạc','Be Sáng'];
-    for(let i=0;i<needed;i++){
+    for (let i = 0; i < needed; i++) {
       const src = catProds[i % catProds.length];
-      const cv = variants_colors[Math.floor(i/catProds.length)%variants_colors.length];
-      const priceVar = 0.85 + Math.random()*0.25;
-      const newPrice = Math.round(src.basePrice * priceVar / 1000) * 1000;
-      extra.push({
-        id: nextId++,
-        cat: src.cat, name: src.name+' – '+cv,
-        e: src.e, basePrice: newPrice,
-        seller: src.seller,
-        rating: +(4.2+Math.random()*0.8).toFixed(1),
-        reviews: Math.floor(20+Math.random()*1000),
-        sold: Math.floor(20+Math.random()*5000),
-        variants: src.variants
+      const cv = colors[Math.floor(i / catProds.length) % colors.length];
+      const priceMult = 0.85 + Math.random() * 0.3;
+      const newBase = Math.round(src.basePrice * priceMult / 100) * 100 || src.basePrice;
+      const hasDiscount = Math.random() > 0.5;
+      list.push({
+        id: nextId++, cat: src.cat, name: src.name + ' – ' + cv,
+        e: src.e, basePrice: newBase, seller: src.seller,
+        rating: +(4.1 + Math.random() * 0.9).toFixed(1),
+        reviews: Math.floor(10 + Math.random() * 1500),
+        sold: Math.floor(10 + Math.random() * 8000),
+        variants: src.variants || []
       });
     }
   });
-  return [...base,...extra].map(p=>({
-    id:p.id, name:p.name, category:p.cat,
-    price:p.basePrice,
-    oldPrice: Math.random()>0.45 ? Math.round(p.basePrice/0.8/1000)*1000 : null,
-    emoji:p.e, rating:p.rating, reviews:p.reviews, sold:p.sold,
-    seller:p.seller, variants:p.variants||[]
+
+  return list.map(p => ({
+    id: p.id, name: p.name, category: p.cat,
+    price: p.basePrice,
+    oldPrice: Math.random() > 0.45 ? Math.round(p.basePrice / 0.8 / 100) * 100 : null,
+    emoji: p.e, rating: p.rating, reviews: p.reviews,
+    sold: p.sold, seller: p.seller, variants: p.variants || []
   }));
 })();
 
-const FEATURED_IDS = [801, 201, 401, 601, 1, 212];
+const FEATURED_IDS = [1, 101, 201, 301, 401, 501, 601, 701];

@@ -53,6 +53,15 @@
 
   <div class="hotline-btn">📞 Hotline: 1800 1234</div>
 
+  <!-- GỢI Ý TRONG GIỎ HÀNG -->
+  <section class="section bg-light" id="cart-recommend-section">
+    <div class="container">
+      <h2 class="section-title">🎯 Có thể bạn cũng cần</h2>
+      <p style="font-size:0.83rem;color:#888;margin-bottom:16px;" id="cart-rec-reason">Dựa theo sản phẩm trong giỏ hàng của bạn</p>
+      <div class="products-grid" id="cart-rec-grid"></div>
+    </div>
+  </section>
+
   <footer class="footer">
     <div class="container footer-inner">
       <div><strong>🛒 Pick&Pay</strong><p>Mua sắm online uy tín</p><p>📞 1800 1234</p></div>
@@ -138,6 +147,18 @@
     renderCart();
     renderHeaderNav('nav-container');
     updateCartBadge();
+
+    // Gợi ý sản phẩm theo giỏ hàng
+    setTimeout(() => {
+      const recs = getRecommendations(4);
+      if (recs.length > 0) {
+        document.getElementById('cart-rec-grid').innerHTML = recs.map(renderProductCard).join('');
+        const cartIds = getCartProductIds();
+        if (cartIds.length > 0) {
+          document.getElementById('cart-rec-reason').textContent = 'Dựa theo ' + cartIds.length + ' sản phẩm trong giỏ hàng của bạn';
+        }
+      }
+    }, 100);
   </script>
 </body>
 </html>

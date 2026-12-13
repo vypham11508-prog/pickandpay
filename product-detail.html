@@ -99,6 +99,13 @@
       </div>
     </div>
 
+    <!-- GỢI Ý SẢN PHẨM -->
+    <div class="compare-section" style="margin-top:24px;" id="recommend-detail-section">
+      <h2 style="font-size:1.1rem;color:var(--dark);margin-bottom:4px;">🎯 Gợi ý cho bạn</h2>
+      <p style="font-size:0.82rem;color:#888;margin-bottom:16px;" id="rec-detail-reason"></p>
+      <div class="similar-scroll" id="rec-detail-grid"></div>
+    </div>
+
     <!-- ===== SO SÁNH SẢN PHẨM ===== -->
     <div class="compare-section" id="compare-section">
       <h2>⚖️ So sánh giá sản phẩm cùng loại</h2>
@@ -272,6 +279,26 @@
 
     renderHeaderNav('nav-container');
     updateCartBadge();
+
+    // Gợi ý sản phẩm
+    setTimeout(() => {
+      const recs = getRecommendations(6);
+      const recGrid = document.getElementById('rec-detail-grid');
+      const recReason = document.getElementById('rec-detail-reason');
+      const hist = getViewHistory();
+      const cartIds = getCartProductIds();
+      const reasons = [];
+      if (cartIds.length > 0) reasons.push(cartIds.length + ' SP trong giỏ');
+      if (hist.length > 0) reasons.push('lịch sử ' + hist.length + ' SP đã xem');
+      recReason.textContent = reasons.length ? 'Dựa theo ' + reasons.join(' và ') : 'Sản phẩm phổ biến';
+      recGrid.innerHTML = recs.map(p => `<div class="s-card" onclick="goToDetail(${p.id})">
+        <div class="s-emoji">${p.emoji}</div>
+        <div class="s-name">${p.name.length>45?p.name.slice(0,45)+'…':p.name}</div>
+        <div class="s-price">${formatPrice(p.price)}</div>
+        ${p.oldPrice?`<div style="font-size:0.72rem;color:#bbb;text-decoration:line-through;">${formatPrice(p.oldPrice)}</div>`:''}
+        <div style="font-size:0.72rem;color:#888;margin-top:3px;">⭐${p.rating}</div>
+      </div>`).join('');
+    }, 100);
   </script>
 </body>
 </html>

@@ -51,11 +51,14 @@
         <div class="filter-group">
           <label>Danh mục</label>
           <label class="filter-checkbox"><input type="radio" name="cat" value="" onchange="applyFilters()"> Tất cả</label>
-          <label class="filter-checkbox"><input type="radio" name="cat" value="thoitrang" onchange="applyFilters()"> 👗 Thời trang</label>
-          <label class="filter-checkbox"><input type="radio" name="cat" value="dientuchomay" onchange="applyFilters()"> 📱 Điện tử</label>
-          <label class="filter-checkbox"><input type="radio" name="cat" value="lamdep" onchange="applyFilters()"> 💄 Làm đẹp</label>
-          <label class="filter-checkbox"><input type="radio" name="cat" value="sach" onchange="applyFilters()"> 📚 Sách</label>
-          <label class="filter-checkbox"><input type="radio" name="cat" value="thethao" onchange="applyFilters()"> ⚽ Thể thao</label>
+          <label class="filter-checkbox"><input type="radio" name="cat" value="vopham"    onchange="applyFilters()"> 📒 Vở &amp; Giấy</label>
+          <label class="filter-checkbox"><input type="radio" name="cat" value="butmuc"    onchange="applyFilters()"> ✏️ Bút &amp; Mực</label>
+          <label class="filter-checkbox"><input type="radio" name="cat" value="sachdich"  onchange="applyFilters()"> 📚 Sách &amp; Từ điển</label>
+          <label class="filter-checkbox"><input type="radio" name="cat" value="dungcutoan"onchange="applyFilters()"> 📐 Dụng cụ Toán</label>
+          <label class="filter-checkbox"><input type="radio" name="cat" value="nghethuat" onchange="applyFilters()"> 🎨 Nghệ thuật</label>
+          <label class="filter-checkbox"><input type="radio" name="cat" value="balotui"   onchange="applyFilters()"> 🎒 Balo &amp; Túi</label>
+          <label class="filter-checkbox"><input type="radio" name="cat" value="dientuhoc" onchange="applyFilters()"> 💻 Thiết bị học</label>
+          <label class="filter-checkbox"><input type="radio" name="cat" value="vanphong"  onchange="applyFilters()"> 📎 Văn phòng phẩm</label>
         </div>
       </aside>
 
@@ -91,7 +94,12 @@
   <script src="auth.js"></script>
   <script src="data.js"></script>
   <script>
-    const catLabels = {thoitrang:'👗 Thời trang',dientuchomay:'📱 Điện tử',lamdep:'💄 Làm đẹp',sach:'📚 Sách',thethao:'⚽ Thể thao'};
+    const catLabels = {
+      vopham:'📒 Vở & Giấy', butmuc:'✏️ Bút & Mực',
+      sachdich:'📚 Sách & Từ điển', dungcutoan:'📐 Dụng cụ Toán',
+      nghethuat:'🎨 Nghệ thuật', balotui:'🎒 Balo & Túi',
+      dientuhoc:'💻 Thiết bị học', vanphong:'📎 Văn phòng phẩm'
+    };
     let currentSort = 'popular';
 
     function doSearch() {
